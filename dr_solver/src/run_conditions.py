@@ -44,9 +44,14 @@ def probs(pt, eye) -> np.ndarray:
 
 
 def ref_score(pt) -> np.ndarray:
-    """Continuous referral score: max over eyes of P(grade >= 2)."""
-    return np.maximum(probs(pt, "left")[:, 2:].sum(1), probs(pt, "right")[:, 2:].sum(1))
+    """Probability that at least one eye is referable.
 
+    This combines the two eye probabilities instead of using the maximum of
+    P(left is referable) and P(right is referable).
+    """
+    left_ref = probs(pt, "left")[:, 2:].sum(1)
+    right_ref = probs(pt, "right")[:, 2:].sum(1)
+    return 1.0 - (1.0 - left_ref) * (1.0 - right_ref)
 
 def _solve_one(pair, lam, beta, W, mu):
     d = solve_patient(pair[0], pair[1], lam=lam, beta=beta, W=W, mu=mu)

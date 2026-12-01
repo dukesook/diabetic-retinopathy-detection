@@ -10,11 +10,12 @@ referral decision (refer iff patient grade >= 2).
 |---|---|
 | Variables | one-hot `x_L[g]`, `x_R[g]`; `left_level`, `right_level`, `patient_level` in 0..4; `referable_dr`, `mismatch` Boolean |
 | Hard | exactly one grade per eye; `patient_level = max(left, right)`; `referable_dr <-> patient_level >= 2`; `mismatch <-> abs(left - right) >= 2` |
-| Objective (min) | `sum -log p_L[g] x_L[g] + sum -log p_R[g] x_R[g] + lam * mismatch - beta * referable_dr` |
+| Objective (min) | `sum -log p_L[g] x_L[g] + sum -log p_R[g] x_R[g] + lam * max(0, abs(left - right) - 1) - beta * referable_dr` |
 
 With `lam = 0` (only the Oct 1 constraints) the two eyes are independent, so the optimum equals
 per-eye argmax + max, the learned-only rule. `tests/test_symbolic.py` checks this. The
-bilateral term `lam * mismatch` (a soft constraint) is what couples the two eyes.
+bilateral term is a soft constraint: a one-grade difference is unpenalized, and larger
+differences receive progressively larger penalties.
 
 ### Learned pair compatibility (C7)
 
@@ -31,7 +32,7 @@ brute force and against this Bayes rule.
 | | Condition |
 |---|---|
 | C1 | Learned-only: per-eye argmax, patient = max |
-| C2 | Learned-only + referral threshold on max P(grade >= 2), tuned on val |
+| C2 | Learned-only + patient referral probability threshold, tuned on val |
 | C3 | Symbolic-only: CP-SAT with training class priors, no image evidence |
 | C4 | Combined with Oct 1 constraints only (lam = 0, beta tuned on val) |
 | C5 | Combined + bilateral consistency (lam, beta tuned on val) - main system |
@@ -108,3 +109,32 @@ every run, including the first seed-42 run.
 - The raw data is never modified. Preprocessed images go to `data/processed/`.
 - Patients missing an eye, or with an unreadable image, are dropped (logged in `data/bad_images.csv`).
 - If validation selects `lam = 0`, C5 equals C4. That is a valid (negative) result: report it.
+
+## Decision-rule update
+
+C2 thresholds an estimated patient-level referral probability instead of using the higher of
+the two eye risks. Let `r_left = P(left grade >= 2)` and `r_right = P(right grade >= 2)`.
+The probability that neither eye is referable is `(1 - r_left) * (1 - r_right)` if the two
+eyes' referral events are independent. Taking its complement gives
+`P(patient referable) = 1 - (1 - r_left) * (1 - r_right)`. This captures risk from both eyes;
+for example, two eye risks of 0.4 give a patient risk of 0.64 rather than 0.4.
+
+The independence assumption is an approximation: both eyes belong to the same patient and
+their outcomes may be correlated. If a calibrated joint distribution `q(left_grade,
+right_grade)` is available, the more general patient risk is
+`sum(q(a, b) for pairs where max(a, b) >= 2)`. The current C2 score does not estimate this
+joint distribution, so its threshold must be selected on validation data and its calibration
+checked empirically.
+
+In the CP-SAT objective, bilateral consistency is now represented by the soft cost
+`lam * max(0, abs(left_grade - right_grade) - 1)`. It encodes a weak ordinal preference:
+adjacent grades receive no penalty, and each additional grade of separation adds another
+`lam` (a gap of 2 costs `lam`; a gap of 4 costs `3 * lam`). In energy-based terms, this
+corresponds to preferring smaller gaps by a factor that decreases exponentially with the
+penalty. It is not a hard clinical rule: genuine asymmetry is possible, and sufficiently
+strong CNN evidence can still support a large gap. `lam` is tuned on validation data. The
+returned `mismatch` field remains a separate Boolean indicator for gaps of at least 2; it is
+not the graded penalty used by the objective.
+
+Re-run `src.run_conditions` and `src.evaluate` to regenerate results under these rules;
+existing output files were produced with the prior rule.

@@ -66,6 +66,16 @@ def test_constraints_hold(cases):
         assert d.mismatch == int(abs(d.left_level - d.right_level) >= 2)
 
 
+def test_bilateral_penalty_grows_with_grade_gap():
+    """A one-grade gap is free; each additional grade adds one unit of penalty."""
+    zero_costs = [0] * 5
+    costs = [
+        objective_of(0, right, zero_costs, zero_costs, lam=1.0, beta=0.0)
+        for right in range(5)
+    ]
+    assert costs == [0, 0, 10_000, 20_000, 30_000]
+
+
 def test_coupling_changes_a_known_case():
     """Hand example: left eye clearly grade 0, right eye torn between 0 and 3.
     Argmax picks right=3 (mismatch); with lam the solver prefers right=0."""
