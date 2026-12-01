@@ -13,7 +13,7 @@ Hard constraints (Oct 1 slide 6)
 
 Objective (minimize, integer weights = round(SCALE * value))
     sum_g  -log p_L[g] * x_L[g]  +  sum_g -log p_R[g] * x_R[g]     (CNN evidence)
-    + lam  * mismatch                                             (bilateral consistency, soft)
+    + lam  * max(0, |left_level - right_level| - 1)                (bilateral consistency, soft)
     - beta * referable_dr                                         (referral cost term, Oct 1)
     + mu   * sum_{a,b} W[a][b] * y[a][b]                          (learned pair compatibility, soft)
 
@@ -82,7 +82,8 @@ def objective_of(l: int, r: int, cl: list[int], cr: list[int], lam: float, beta:
                  pw: list[list[int]] | None = None) -> int:
     """Same integer objective, evaluated for one (left, right) assignment."""
     pat = max(l, r)
-    return (cl[l] + cr[r] + int_weight(lam) * int(abs(l - r) >= MISMATCH_GAP)
+    mismatch_penalty = max(0, abs(l - r) - (MISMATCH_GAP - 1))
+    return (cl[l] + cr[r] + int_weight(lam) * mismatch_penalty
             - int_weight(beta) * int(pat >= REF_T) + (pw[l][r] if pw else 0))
 
 
@@ -114,6 +115,8 @@ def solve_patient(left_probs, right_probs, lam: float = 0.0, beta: float = 0.0,
     absdiff = m.NewIntVar(0, 4, "absdiff")
     m.Add(diff == left - right)
     m.AddAbsEquality(absdiff, diff)
+    mismatch_penalty = m.NewIntVar(0, 4 - (MISMATCH_GAP - 1), "mismatch_penalty")
+    m.AddMaxEquality(mismatch_penalty, [absdiff - (MISMATCH_GAP - 1), 0])
     mis = m.NewBoolVar("mismatch")
     m.Add(absdiff >= MISMATCH_GAP).OnlyEnforceIf(mis)
     m.Add(absdiff <= MISMATCH_GAP - 1).OnlyEnforceIf(mis.Not())
@@ -129,7 +132,7 @@ def solve_patient(left_probs, right_probs, lam: float = 0.0, beta: float = 0.0,
         pair_term = sum(pw[a][b] * y[a][b] for a in G for b in G)
 
     m.Minimize(sum(cl[g] * xL[g] for g in G) + sum(cr[g] * xR[g] for g in G)
-               + int_weight(lam) * mis - int_weight(beta) * ref + pair_term)
+               + int_weight(lam) * mismatch_penalty - int_weight(beta) * ref + pair_term)
 
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1          # tiny model; one worker is fastest and deterministic
