@@ -1,0 +1,24 @@
+{
+  "tag": "b3_seed42",
+  "test_patients": 2635,
+  "chosen": {
+    "f1|FULL": "lambda=1 graded, beta=0.25, tau=0.5",
+    "f1|FULL - bilateral": "lambda=0, beta=0, tau=0.5",
+    "f1|FULL - graded": "lambda=1, beta=0.25, tau=0.5",
+    "f1|FULL - safety": "lambda=1 graded, beta=0.25",
+    "f1|FULL - bonus": "lambda=1 graded, beta=0, tau=0.5",
+    "f1|R1 severity-aware (graded) + safety": "lambda=1 [severity-aware], beta=0.25, tau=0.5",
+    "f1|R1 severity-aware (flat) + safety": "lambda=1 [severity-aware+flat], beta=0.25, tau=0.5",
+    "f1|R2 data-driven penalty + safety": "lambda=1 [data-driven], beta=0.5, tau=0.5",
+    "f1|R3 FULL + trust rule": "lambda=1 graded, beta=0.25, tau=0.5, trust>=0.6",
+    "exeter|FULL": "lambda=2 graded, beta=1, tau=0.5",
+    "exeter|FULL - bilateral": "lambda=0, beta=0, tau=0.4",
+    "exeter|FULL - graded": "lambda=2, beta=1, tau=0.5",
+    "exeter|FULL - safety": "lambda=1 graded, beta=1",
+    "exeter|FULL - bonus": "lambda=2 graded, beta=0, tau=0.4",
+    "exeter|R1 severity-aware (graded) + safety": "lambda=2 [severity-aware], beta=1, tau=0.5",
+    "exeter|R1 severity-aware (flat) + safety": "lambda=2 [severity-aware+flat], beta=1, tau=0.5",
+    "exeter|R2 data-driven penalty + safety": "lambda=0.5 [data-driven], beta=1, tau=0.4",
+    "exeter|R3 FULL + trust rule": "lambda=2 graded, beta=1, tau=0.5, trust>=0.9"
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "tag": "b3_ens",
+  "test_patients": 2635,
+  "chosen": {
+    "f1|B1": "t=0.57",
+    "f1|A1": "lambda=0, beta=0",
+    "f1|A2": "lambda=1, beta=0.25",
+    "f1|A3": "lambda=1 graded, beta=0.25",
+    "f1|A4": "lambda=1, beta=0, tau=0.5",
+    "f1|A5": "lambda=1 graded, beta=0, tau=0.5",
+    "f1|A6": "mu=0.5, beta=0",
+    "exeter|B1": "t=0.44",
+    "exeter|A1": "lambda=0, beta=0.25",
+    "exeter|A2": "lambda=2, beta=1",
+    "exeter|A3": "lambda=0.25 graded, beta=0.25",
+    "exeter|A4": "lambda=2, beta=1, tau=0.5",
+    "exeter|A5": "lambda=0.25 graded, beta=0.25, tau=0.5",
+    "exeter|A6": "mu=0.25, beta=0.5",
+    "any|B2 learned combiner, logistic regression": "C=10 (5-fold CV on validation, by patient)",
+    "any|B3 learned combiner, random forest (Graham 2015)": "300 trees, min leaf 10"
+  },
+  "oracle_note": "best cells use TEST labels to choose: upper bound only, not a fair result",
+  "oracle_best": {
+    "test_eye_qwk": {
+      "lambda": 4.0,
+      "beta": 0.5,
+      "test_eye_qwk": 0.8173510742272593,
+      "test_f1": 0.8080072793448589,
+      "test_fnr": 0.253781512605042,
+      "test_specificity": 0.9705882352941176
+    },
+    "test_f1": {
+      "lambda": 0.5,
+      "beta": 0.5,
+      "test_eye_qwk": 0.8078937616893557,
+      "test_f1": 0.8225399495374264,
+      "test_fnr": 0.17815126050420171,
+      "test_specificity": 0.9485294117647058
+    },
+    "test_fnr": {
+      "lambda": 0.0,
+      "beta": 1.0,
+      "test_eye_qwk": 0.7441057943097975,
+      "test_f1": 0.7247769389155799,
+      "test_fnr": 0.11260504201680677,
+      "test_specificity": 0.8362745098039216
+    }
+  },
+  "val_choice_A2": {
+    "f1": "lambda=1, beta=0.25",
+    "exeter": "lambda=2, beta=1"
+  }
+}
