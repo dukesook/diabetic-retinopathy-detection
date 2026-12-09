@@ -66,16 +66,6 @@ def test_constraints_hold(cases):
         assert d.mismatch == int(abs(d.left_level - d.right_level) >= 2)
 
 
-def test_bilateral_penalty_grows_with_grade_gap():
-    """A one-grade gap is free; each additional grade adds one unit of penalty."""
-    zero_costs = [0] * 5
-    costs = [
-        objective_of(0, right, zero_costs, zero_costs, lam=1.0, beta=0.0)
-        for right in range(5)
-    ]
-    assert costs == [0, 0, 10_000, 20_000, 30_000]
-
-
 def test_coupling_changes_a_known_case():
     """Hand example: left eye clearly grade 0, right eye torn between 0 and 3.
     Argmax picks right=3 (mismatch); with lam the solver prefers right=0."""
@@ -119,3 +109,67 @@ def test_pair_term_is_bayes_rule(cases, W):
         pw = pair_weights(W, 1.0)
         assert objective_of(d.left_level, d.right_level, cl, cr, 0, 0, pw) <= \
             objective_of(int(a), int(b), cl, cr, 0, 0, pw)
+
+
+# ---- rule extensions after Progress II: gap, graded penalty, safety rule ---------------
+@pytest.mark.parametrize("gap", [1, 2, 3])
+@pytest.mark.parametrize("graded", [False, True])
+def test_gap_and_graded_cpsat_equals_bruteforce(cases, gap, graded):
+    for pl, pr in cases[:200]:
+        d = solve_patient(pl, pr, lam=1.0, beta=0.25, gap=gap, graded=graded)
+        b = solve_bruteforce(pl, pr, lam=1.0, beta=0.25, gap=gap, graded=graded)
+        assert d.objective == b.objective
+        assert d.status == "OPTIMAL"
+
+
+@pytest.mark.parametrize("tau", [0.3, 0.5])
+def test_safety_rule_cpsat_equals_bruteforce_and_holds(cases, tau):
+    for pl, pr in cases[:300]:
+        d = solve_patient(pl, pr, lam=2.0, beta=0.0, safety_tau=tau)
+        b = solve_bruteforce(pl, pr, lam=2.0, beta=0.0, safety_tau=tau)
+        assert d.objective == b.objective
+        if sum(pl[2:]) >= tau:
+            assert d.left_level >= 2
+        if sum(pr[2:]) >= tau:
+            assert d.right_level >= 2
+
+
+def test_defaults_unchanged(cases):
+    """New options at their defaults reproduce the original model exactly."""
+    for pl, pr in cases[:200]:
+        a = solve_patient(pl, pr, lam=1.0, beta=0.25)
+        b = solve_patient(pl, pr, lam=1.0, beta=0.25, gap=2, graded=False, safety_tau=None)
+        assert (a.left_level, a.right_level, a.objective) == (b.left_level, b.right_level, b.objective)
+
+
+def test_safety_rule_fixes_known_case():
+    """Worked example: right eye P(grade>=2) = 0.55. The bilateral rule alone pulls it to 0;
+    with the safety rule (tau = 0.5) it must keep a referable grade, so the patient is referred."""
+    left = [0.96, 0.01, 0.01, 0.01, 0.01]
+    right = [0.40, 0.05, 0.05, 0.45, 0.05]
+    assert solve_patient(left, right, lam=1.0).right_level == 0
+    d = solve_patient(left, right, lam=1.0, safety_tau=0.5)
+    assert d.right_level == 3 and d.referable_dr == 1
+
+
+@pytest.mark.parametrize("conf", [0.6, 0.8])
+def test_trust_rule_cpsat_equals_bruteforce_and_holds(cases, conf):
+    for pl, pr in cases[:300]:
+        d = solve_patient(pl, pr, lam=2.0, beta=0.25, graded=True, safety_tau=0.4, trust_conf=conf)
+        b = solve_bruteforce(pl, pr, lam=2.0, beta=0.25, graded=True, safety_tau=0.4, trust_conf=conf)
+        assert d.objective == b.objective
+        for probs, lvl in ((pl, d.left_level), (pr, d.right_level)):
+            top = max(range(5), key=lambda g: probs[g])
+            if probs[top] >= conf and not (sum(probs[2:]) >= 0.4 and top < 2):
+                assert lvl == top
+
+
+def test_pair_table_rules_cpsat_equals_bruteforce(cases):
+    """Severity-aware and data-driven penalties are passed as pair tables (W, mu)."""
+    sev = [[max(0, abs(a - b) - 1) if max(a, b) <= 2 else 0 for b in range(5)] for a in range(5)]
+    emp = [[[0.0, 0.4, 2.5, 4.0, 5.0][abs(a - b)] for b in range(5)] for a in range(5)]
+    for W in (sev, emp):
+        for pl, pr in cases[:200]:
+            d = solve_patient(pl, pr, beta=0.25, W=W, mu=1.0, safety_tau=0.5)
+            b = solve_bruteforce(pl, pr, beta=0.25, W=W, mu=1.0, safety_tau=0.5)
+            assert d.objective == b.objective

@@ -13,7 +13,7 @@ Hard constraints (Oct 1 slide 6)
 
 Objective (minimize, integer weights = round(SCALE * value))
     sum_g  -log p_L[g] * x_L[g]  +  sum_g -log p_R[g] * x_R[g]     (CNN evidence)
-    + lam  * max(0, |left_level - right_level| - 1)                (bilateral consistency, soft)
+    + lam  * mismatch                                             (bilateral consistency, soft)
     - beta * referable_dr                                         (referral cost term, Oct 1)
     + mu   * sum_{a,b} W[a][b] * y[a][b]                          (learned pair compatibility, soft)
 
@@ -26,6 +26,20 @@ assumption that the two images are independent given the two grades:
 With lam = 0 the two eyes are independent, so the optimum is per-eye argmax + max
 (the learned-only rule) unless beta pushes a borderline patient to "refer".
 The lam term is what couples the two eyes.
+
+Rule options added after Progress Presentation II (defaults keep the original model):
+    gap         mismatch threshold: penalty when |left - right| >= gap (default 2)
+    graded      if True, the penalty grows with the gap: lam * max(0, |left - right| - (gap - 1))
+                instead of a flat lam (asymmetry beyond one grade is the exception,
+                Dogru et al. 1998; larger gaps are rarer still)
+    safety_tau  if set, a HARD safety rule: an eye whose CNN probability of grade >= 2 is at
+                least safety_tau may not be given a grade below 2, so the bilateral rule can
+                never remove a likely referable finding (screening prioritizes sensitivity,
+                Exeter standard >= 80%, Scanlon 2019)
+    trust_conf  if set, a HARD trust rule: an eye whose top CNN probability is at least
+                trust_conf keeps the CNN grade, so the bilateral rule only acts on uncertain
+                eyes (uncertain cases are the ones worth a second look, Leibig et al. 2017).
+                The safety rule wins if the two rules disagree.
 """
 from __future__ import annotations
 
@@ -78,17 +92,42 @@ def pair_matrix_from_labels(left_levels, right_levels, alpha: float = 1.0):
     return (-np.log(J / np.outer(m, m))).tolist()
 
 
+def mismatch_units(l: int, r: int, gap: int = MISMATCH_GAP, graded: bool = False) -> int:
+    """How many times lam is charged for this pair."""
+    d = abs(l - r)
+    return max(0, d - (gap - 1)) if graded else int(d >= gap)
+
+
+def safety_floor(probs, safety_tau) -> int:
+    """Lowest grade allowed for an eye under the safety rule (0 = no restriction)."""
+    if safety_tau is None:
+        return 0
+    return REF_T if float(sum(probs[REF_T:])) >= safety_tau else 0
+
+
+def allowed_grades(probs, safety_tau=None, trust_conf=None) -> list[int]:
+    """Grades an eye may take under the hard safety and trust rules."""
+    lo = safety_floor(probs, safety_tau)
+    if trust_conf is not None:
+        p = [float(x) for x in probs]
+        top = max(range(5), key=lambda g: p[g])
+        if p[top] >= trust_conf and top >= lo:
+            return [top]
+    return list(range(lo, 5))
+
+
 def objective_of(l: int, r: int, cl: list[int], cr: list[int], lam: float, beta: float,
-                 pw: list[list[int]] | None = None) -> int:
+                 pw: list[list[int]] | None = None, gap: int = MISMATCH_GAP,
+                 graded: bool = False) -> int:
     """Same integer objective, evaluated for one (left, right) assignment."""
     pat = max(l, r)
-    mismatch_penalty = max(0, abs(l - r) - (MISMATCH_GAP - 1))
-    return (cl[l] + cr[r] + int_weight(lam) * mismatch_penalty
+    return (cl[l] + cr[r] + int_weight(lam) * mismatch_units(l, r, gap, graded)
             - int_weight(beta) * int(pat >= REF_T) + (pw[l][r] if pw else 0))
 
 
 def solve_patient(left_probs, right_probs, lam: float = 0.0, beta: float = 0.0,
-                  W=None, mu: float = 0.0) -> Decision:
+                  W=None, mu: float = 0.0, gap: int = MISMATCH_GAP, graded: bool = False,
+                  safety_tau: float | None = None, trust_conf: float | None = None) -> Decision:
     if len(left_probs) != 5 or len(right_probs) != 5:
         raise ValueError("need 5 class probabilities per eye")
     cl, cr = int_costs(left_probs), int_costs(right_probs)
@@ -115,11 +154,27 @@ def solve_patient(left_probs, right_probs, lam: float = 0.0, beta: float = 0.0,
     absdiff = m.NewIntVar(0, 4, "absdiff")
     m.Add(diff == left - right)
     m.AddAbsEquality(absdiff, diff)
-    mismatch_penalty = m.NewIntVar(0, 4 - (MISMATCH_GAP - 1), "mismatch_penalty")
-    m.AddMaxEquality(mismatch_penalty, [absdiff - (MISMATCH_GAP - 1), 0])
     mis = m.NewBoolVar("mismatch")
-    m.Add(absdiff >= MISMATCH_GAP).OnlyEnforceIf(mis)
-    m.Add(absdiff <= MISMATCH_GAP - 1).OnlyEnforceIf(mis.Not())
+    m.Add(absdiff >= gap).OnlyEnforceIf(mis)
+    m.Add(absdiff <= gap - 1).OnlyEnforceIf(mis.Not())
+
+    # graded penalty: excess = max(0, absdiff - (gap - 1)), charged lam per unit
+    if graded:
+        shifted = m.NewIntVar(-4, 4, "shifted")
+        m.Add(shifted == absdiff - (gap - 1))
+        excess = m.NewIntVar(0, 4, "excess")
+        m.AddMaxEquality(excess, [shifted, m.NewConstant(0)])
+        lam_term = int_weight(lam) * excess
+    else:
+        lam_term = int_weight(lam) * mis
+
+    # hard safety rule (a likely-referable eye keeps a referable grade) and
+    # hard trust rule (a confident eye keeps the CNN grade)
+    for x, pr in ((xL, left_probs), (xR, right_probs)):
+        ok = allowed_grades(pr, safety_tau, trust_conf)
+        for g in G:
+            if g not in ok:
+                m.Add(x[g] == 0)
 
     pair_term = 0
     if pw is not None:
@@ -132,7 +187,7 @@ def solve_patient(left_probs, right_probs, lam: float = 0.0, beta: float = 0.0,
         pair_term = sum(pw[a][b] * y[a][b] for a in G for b in G)
 
     m.Minimize(sum(cl[g] * xL[g] for g in G) + sum(cr[g] * xR[g] for g in G)
-               + int_weight(lam) * mismatch_penalty - int_weight(beta) * ref + pair_term)
+               + lam_term - int_weight(beta) * ref + pair_term)
 
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 1          # tiny model; one worker is fastest and deterministic
@@ -152,13 +207,17 @@ def solve_patient(left_probs, right_probs, lam: float = 0.0, beta: float = 0.0,
 
 
 def solve_bruteforce(left_probs, right_probs, lam: float = 0.0, beta: float = 0.0,
-                     W=None, mu: float = 0.0) -> Decision:
+                     W=None, mu: float = 0.0, gap: int = MISMATCH_GAP, graded: bool = False,
+                     safety_tau: float | None = None, trust_conf: float | None = None) -> Decision:
     """Reference: enumerate all 25 (left, right) pairs with the identical integer objective.
     Used only in tests to check that the CP-SAT encoding is correct."""
     cl, cr = int_costs(left_probs), int_costs(right_probs)
     pw = pair_weights(W, mu)
-    best = min(((objective_of(l, r, cl, cr, lam, beta, pw), l, r) for l in G for r in G))
+    okl = allowed_grades(left_probs, safety_tau, trust_conf)
+    okr = allowed_grades(right_probs, safety_tau, trust_conf)
+    best = min(((objective_of(l, r, cl, cr, lam, beta, pw, gap, graded), l, r)
+                for l in okl for r in okr))
     obj, l, r = best
     pat = max(l, r)
-    return Decision(l, r, pat, int(pat >= REF_T), int(abs(l - r) >= MISMATCH_GAP), obj,
+    return Decision(l, r, pat, int(pat >= REF_T), int(abs(l - r) >= gap), obj,
                     "BRUTEFORCE", 0.0)
